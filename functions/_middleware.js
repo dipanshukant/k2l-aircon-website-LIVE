@@ -1,4 +1,5 @@
 import { getPrices, formatPrice, DEFAULT_PRICES } from '../lib/prices.js';
+import { esc, prettyDate, blogPath, todaySG } from '../lib/util.js';
 
 export async function onRequest(context) {
   const { request, env } = context;
@@ -34,8 +35,27 @@ export async function onRequest(context) {
     if (v == null) return m;
     return kind === 'num' ? String(v) : formatPrice(v);
   });
+  // The HTML sitemaps list every live blog post, read from the CMS.
+  let blogLines = null;
+  if (/^(\/zh)?\/sitemap(\.html)?$/.test(url.pathname)) {
+    try {
+      const { results } = await env.DB.prepare(
+        "SELECT slug, lang, title, published_at FROM posts WHERE status = 'published' AND published_at <= ? ORDER BY published_at DESC"
+      ).bind(todaySG()).all();
+      blogLines = (lang) => results.filter((p) => p.lang === lang).map((p) =>
+        `<div class="ln"><span><a href="${blogPath(p.lang, p.slug)}" hreflang="${p.lang}"><strong>${esc(p.title)}</strong></a><br>${prettyDate(p.published_at, p.lang)}</span></div>`
+      ).join('\n');
+    } catch { /* keep the static fallback link */ }
+  }
   let ld = '';
   return new HTMLRewriter()
+    .on('[data-blog-list]', {
+      element(el) {
+        if (!blogLines) return;
+        const html = el.getAttribute('data-blog-list').split(',').map(blogLines).filter(Boolean).join('\n');
+        if (html) el.setInnerContent(html, { html: true });
+      },
+    })
     .on('[data-price]', {
       element(el) {
         const v = prices[el.getAttribute('data-price')];
